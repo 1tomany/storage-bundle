@@ -11,10 +11,10 @@ use OneToMany\StorageBundle\Resource\File\UploadResponse;
 use Symfony\Component\Filesystem\Exception\ExceptionInterface as FilesystemExceptionInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
-use Symfony\Component\Mime\MimeTypes;
 
 use function is_dir;
 use function is_writable;
+use function mime_content_type;
 use function sprintf;
 use function strtolower;
 use function sys_get_temp_dir;
@@ -47,7 +47,7 @@ final readonly class FileClient extends AbstractFileClient
         $path = $this->validatePath($localPath);
 
         if ('' === $mimeType = strtolower(trim((string) $mimeType))) {
-            $mimeType = MimeTypes::getDefault()->getMimeTypes(Path::getExtension($path))[0] ?? 'application/octet-stream';
+            $mimeType = mime_content_type($path) ?: 'application/octet-stream';
         }
 
         try {

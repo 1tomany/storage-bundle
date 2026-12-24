@@ -30,6 +30,7 @@ This release replaces the AWS SDK with a client built on the Symfony HttpClient 
 - **Require the credentials to be configured.** The AWS SDK also found them in the environment, a shared credentials file, or from an IAM role.
 - Add the `signUrl()` method to `OneToMany\StorageBundle\Contract\Client\FileClientInterface` to create temporary URLs for private files. Classes that implement the interface must add this method.
 - Add the `onetomany_storage.signed_url_lifetime` option, which can also be set for each client
+- Guess the MIME type from the contents of the local file instead of the extension when it's empty. Text formats without a distinct signature, like CSS, are now uploaded as `text/plain` unless the MIME type is provided.
 - Stream downloaded files to the disk instead of reading them into memory
 - Remove `OneToMany\StorageBundle\DependencyInjection\Compiler\AmazonFileClientPass`
 

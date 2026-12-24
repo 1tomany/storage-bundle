@@ -22,25 +22,28 @@ final class S3ClientTest extends TestCase
     private const string PATH = __DIR__.'/../../../data/label.jpeg';
 
     #[DataProvider('providerInvalidEndpoint')]
-    public function testEndpointMustBeUrl(string $endpoint): void
+    public function testEndpointMustBeUrl(
+        string $endpoint,
+        string $exceptionMessage,
+    ): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessageIsOrContains('must be a valid URL with a scheme and host.');
+        $this->expectExceptionMessageIsOrContains($exceptionMessage);
 
         new S3Client('us-east-1', 'key', 'secret', endpoint: $endpoint);
     }
 
     /**
-     * @return list<array{non-empty-string}>
+     * @return list<array{non-empty-string, non-empty-string}>
      */
     public static function providerInvalidEndpoint(): array
     {
         return [
-            ['s3.example.com'],
-            ['ftp://s3.example.com'],
-            ['https://'],
-            ['https://s3 example.com'],
-            ['https://s3.example.com:65536'],
+            ['s3.example.com', 'The endpoint "s3.example.com" must have a host.'],
+            ['ftp://s3.example.com', 'The endpoint "ftp://s3.example.com" must use "http" or "https" as the scheme.'],
+            ['https://', 'The endpoint "https://" must have a host.'],
+            ['https://s3 example.com', 'The endpoint "https://s3 example.com" must be a valid URL.'],
+            ['https://s3.example.com:65536', 'The endpoint "https://s3.example.com:65536" must use a valid port number.'],
         ];
     }
 
@@ -61,7 +64,15 @@ final class S3ClientTest extends TestCase
     }
 
     /**
-     * @return list<array{non-empty-string, ?non-empty-string, bool, non-empty-string, non-empty-string}>
+     * @return list<
+     *   array{
+     *     non-empty-string,
+     *     ?non-empty-string,
+     *     bool,
+     *     non-empty-string,
+     *     non-empty-string,
+     *   },
+     * >
      */
     public static function providerEndpointAndUrl(): array
     {
@@ -91,16 +102,33 @@ final class S3ClientTest extends TestCase
         $sizes = [];
 
         $responses = [
-            ['http_code' => 503, 'response_headers' => ['retry-after' => '0']],
-            ['http_code' => 200],
+            [
+                'http_code' => 503,
+                'response_headers' => [
+                    'retry-after' => '0',
+                ],
+            ],
+            [
+                'http_code' => 200,
+            ],
         ];
 
-        $httpClient = new MockHttpClient(static function (string $method, string $url, array $options) use (&$sizes, &$responses): MockResponse {
-            self::assertIsResource($options['body']);
-            $sizes[] = strlen((string) stream_get_contents($options['body']));
+        $httpClient = new MockHttpClient(
+            static function (
+                string $method,
+                string $url,
+                array $options,
+            ) use (
+                &$sizes,
+                &$responses,
+            ): MockResponse
+            {
+                self::assertIsResource($options['body']);
+                $sizes[] = strlen((string) stream_get_contents($options['body']));
 
-            return new MockResponse('', array_shift($responses) ?? []);
-        });
+                return new MockResponse('', array_shift($responses) ?? []);
+            },
+        );
 
         new S3Client('us-east-1', 'key', 'secret', httpClient: $httpClient)->putObject('my-bucket', 'label.jpeg', self::PATH, 'image/jpeg', 'private');
 
@@ -137,8 +165,15 @@ final class S3ClientTest extends TestCase
     public function testRequestsDoNotFollowRedirects(): void
     {
         $httpClient = new MockHttpClient([
-            new MockResponse('', ['http_code' => 307, 'response_headers' => ['location' => 'https://example.com']]),
-            new MockResponse('', ['http_code' => 204]),
+            new MockResponse('', [
+                'http_code' => 307,
+                'response_headers' => [
+                    'location' => 'https://example.com',
+                ],
+            ]),
+            new MockResponse('', [
+                'http_code' => 204,
+            ]),
         ]);
 
         $this->expectException(RuntimeException::class);

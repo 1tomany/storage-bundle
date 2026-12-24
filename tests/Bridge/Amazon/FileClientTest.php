@@ -110,6 +110,16 @@ final class FileClientTest extends TestCase
         return $provider;
     }
 
+    public function testUploadingFileGuessesContentTypeFromContents(): void
+    {
+        $path = $this->paths[] = (string) tempnam(sys_get_temp_dir(), 'storage_');
+        copy(self::PATH, $path);
+
+        $this->createClient()->upload($path, 'label.txt');
+
+        $this->assertEquals('image/jpeg', $this->getRequestHeader('content-type'));
+    }
+
     public function testUploadingFileWithCustomUrl(): void
     {
         $response = $this->createClient('https://custom-url.example/')->upload(self::PATH, 'label.jpeg');

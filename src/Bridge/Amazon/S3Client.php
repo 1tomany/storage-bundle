@@ -11,6 +11,7 @@ use Symfony\Component\HttpClient\RetryableHttpClient;
 use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
+use Uri\InvalidUriException;
 use Uri\Rfc3986\Uri;
 
 use function array_filter;
@@ -45,7 +46,11 @@ final readonly class S3Client
     /** @var array<non-empty-string, int|float> */
     private array $options;
 
+    /**
+     * @var 'http'|'https'
+     */
     private string $scheme;
+
     private string $host;
     private string $path;
     private bool $usePathStyleEndpoint;
@@ -74,22 +79,41 @@ final readonly class S3Client
             $endpoint = 'us-east-1' === $region ? 'https://s3.amazonaws.com' : "https://s3.{$region}.amazonaws.com";
         }
 
-        $uri = Uri::parse($endpoint);
+        try {
+            $uri = new Uri($endpoint);
+        } catch (InvalidUriException $e) {
+            throw new InvalidArgumentException(sprintf('The endpoint "%s" must be a valid URL.', $endpoint), previous: $e);
+        }
 
-        $scheme = $uri?->getScheme();
-        $host = (string) $uri?->getHost();
-        $port = $uri?->getPort();
+        $host = $uri->getHost();
 
-        if (null === $uri || !in_array($scheme, ['http', 'https'], true) || '' === $host || $port > 65535) {
-            throw new InvalidArgumentException(sprintf('The endpoint "%s" must be a valid URL with a scheme and host.', $endpoint));
+        if (null === $host || '' === $host) {
+            throw new InvalidArgumentException(sprintf('The endpoint "%s" must have a host.', $endpoint));
+        }
+
+        $port = $uri->getPort();
+
+        if (null !== $port && $port > 65535) {
+            throw new InvalidArgumentException(sprintf('The endpoint "%s" must use a valid port number.', $endpoint));
+        }
+
+        $scheme = $uri->getScheme();
+
+        if (null === $scheme || !in_array($scheme, ['http', 'https'], true)) {
+            throw new InvalidArgumentException(sprintf('The endpoint "%s" must use "http" or "https" as the scheme.', $endpoint));
         }
 
         $this->scheme = $scheme;
-        $this->host = $host.(null !== $port ? ":{$port}" : '');
+
+        $this->host = null === $port ? $host : "{$host}:{$port}";
         $this->path = rtrim($uri->getRawPath(), '/');
         $this->usePathStyleEndpoint = $usePathStyleEndpoint || false !== filter_var(trim($host, '[]'), FILTER_VALIDATE_IP);
 
-        $this->httpClient = new RetryableHttpClient($httpClient ?? HttpClient::create(), maxRetries: $retries);
+        if (null === $httpClient) {
+            $httpClient = HttpClient::create();
+        }
+
+        $this->httpClient = new RetryableHttpClient($httpClient, maxRetries: $retries);
 
         $this->options = array_filter([
             // The signature is only valid for the original host
@@ -103,7 +127,7 @@ final readonly class S3Client
      * @param non-empty-string $key
      * @param non-empty-string $path
      *
-     * @throws RuntimeException when the file cannot be read
+     * @throws RuntimeException when reading the file fails
      * @throws RuntimeException when the request fails
      */
     public function putObject(
@@ -117,7 +141,7 @@ final readonly class S3Client
         $file = fopen($path, 'r');
 
         if (false === $hash || false === $file || false === $stat = fstat($file)) {
-            throw new RuntimeException(sprintf('The file "%s" could not be read.', $path));
+            throw new RuntimeException(sprintf('Reading the file "%s" failed.', $path));
         }
 
         $headers = [
@@ -127,10 +151,10 @@ final readonly class S3Client
 
         $this->request('PUT', $bucket, $key, $headers, $hash, [
             'body' => $file,
-            // S3 rejects chunked requests, which are used when the length is unknown
-            'headers' => ['content-length' => (string) $stat['size']],
-            // The time spent sending the file counts as being idle
-            'timeout' => self::UPLOAD_TIMEOUT,
+            'headers' => [
+                'content-length' => (string) $stat['size'], // S3 rejects chunked requests, which are used when the length is unknown
+            ],
+            'timeout' => self::UPLOAD_TIMEOUT, // The time spent sending the file counts as being idle
         ]);
     }
 
@@ -148,8 +172,9 @@ final readonly class S3Client
     ): void {
         $response = $this->request('GET', $bucket, $key, options: [
             'buffer' => false,
-            // Prevents objects stored with a content encoding from being decoded
-            'headers' => ['accept-encoding' => 'identity'],
+            'headers' => [
+                'accept-encoding' => 'identity', // Prevents objects stored with a content encoding from being decoded
+            ],
         ]);
 
         $filesystem = new Filesystem();

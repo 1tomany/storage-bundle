@@ -175,7 +175,7 @@ $response = $this->storageClient->files->upload($localPath, $remoteKey, $mimeTyp
 $response->getUrl();
 ```
 
-The `$mimeType` argument is optional. If it's empty, the Amazon client will guess it from the extension of the local file.
+The `$mimeType` argument is optional. If it's empty, the Amazon client will guess it from the contents of the local file, or use `application/octet-stream` if that fails. Some text formats, like CSS, CSV, and Markdown, are detected as `text/plain`, so provide the MIME type when it matters.
 
 Files are public unless `$isPublic` is `false`. Use the `uploadPublic()` and `uploadPrivate()` methods to be explicit:
 
