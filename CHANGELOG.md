@@ -1,5 +1,38 @@
 # Changelog
 
+## 5.0.0
+
+This release replaces the AWS SDK with a client built on the Symfony HttpClient component.
+
+- Remove the `aws/aws-sdk-php-symfony` package and the `onetomany_storage.amazon_client.s3_client` option. Move the options from the `aws` section to the `onetomany_storage.amazon_client` section:
+
+    ```yaml
+    # Before
+    aws:
+        version: latest
+        region: us-east-1
+        credentials:
+            key: '%env(AWS_KEY)%'
+            secret: '%env(AWS_SECRET)%'
+
+    # After
+    onetomany_storage:
+        amazon_client:
+            version: latest
+            region: us-east-1
+            credentials:
+                key: '%env(AWS_KEY)%'
+                secret: '%env(AWS_SECRET)%'
+    ```
+
+    Only the `version`, `region`, `endpoint`, `use_path_style_endpoint`, `credentials`, `retries`, `http.connect_timeout`, and `http.timeout` options are supported.
+
+- **Require the credentials to be configured.** The AWS SDK also found them in the environment, a shared credentials file, or from an IAM role.
+- Add the `signUrl()` method to `OneToMany\StorageBundle\Contract\Client\FileClientInterface` to create temporary URLs for private files. Classes that implement the interface must add this method.
+- Add the `onetomany_storage.signed_url_lifetime` option, which can also be set for each client
+- Stream downloaded files to the disk instead of reading them into memory
+- Remove `OneToMany\StorageBundle\DependencyInjection\Compiler\AmazonFileClientPass`
+
 ## 4.0.0
 
 This release replaces the action, request, and response classes with a single storage client. It is not backward compatible with 3.x.

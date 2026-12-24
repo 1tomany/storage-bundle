@@ -2,19 +2,18 @@
 
 namespace OneToMany\StorageBundle\Bridge\Amazon;
 
-use Aws\S3\S3ClientInterface;
 use OneToMany\StorageBundle\Bridge\AbstractFileClient;
 use OneToMany\StorageBundle\Exception\RuntimeException;
 use OneToMany\StorageBundle\Resource\File\DeleteResponse;
 use OneToMany\StorageBundle\Resource\File\DownloadResponse;
+use OneToMany\StorageBundle\Resource\File\SignUrlResponse;
 use OneToMany\StorageBundle\Resource\File\UploadResponse;
-use Psr\Http\Message\StreamInterface;
 use Symfony\Component\Filesystem\Exception\ExceptionInterface as FilesystemExceptionInterface;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\Filesystem\Path;
+use Symfony\Component\Mime\MimeTypes;
 
 use function is_dir;
-use function is_string;
 use function is_writable;
 use function sprintf;
 use function strtolower;
@@ -26,11 +25,12 @@ final readonly class FileClient extends AbstractFileClient
     private const string PREFIX = '__onetomany__storage_';
 
     public function __construct(
-        private S3ClientInterface $s3Client,
+        private S3Client $s3Client,
         string $bucket,
         ?string $customUrl = null,
+        int $signedUrlLifetime = 3600,
     ) {
-        parent::__construct($bucket, $customUrl);
+        parent::__construct($bucket, $customUrl, $signedUrlLifetime);
     }
 
     /**
@@ -43,29 +43,20 @@ final readonly class FileClient extends AbstractFileClient
         ?string $mimeType = null,
         bool $isPublic = true,
     ): UploadResponse {
-        $object = [
-            'Bucket' => $this->bucket,
-            'Key' => $this->validateKey($remoteKey),
-            'ACL' => $isPublic ? 'public-read' : 'private',
-            'SourceFile' => $this->validatePath($localPath),
-        ];
+        $key = $this->validateKey($remoteKey);
+        $path = $this->validatePath($localPath);
 
-        // The AWS SDK guesses the type from the extension otherwise
-        if ('' !== $mimeType = trim((string) $mimeType)) {
-            $object['ContentType'] = strtolower($mimeType);
+        if ('' === $mimeType = strtolower(trim((string) $mimeType))) {
+            $mimeType = MimeTypes::getDefault()->getMimeTypes(Path::getExtension($path))[0] ?? 'application/octet-stream';
         }
 
         try {
-            $url = $this->s3Client->putObject($object)->get('ObjectURL');
+            $this->s3Client->putObject($this->bucket, $key, $path, $mimeType, $isPublic ? 'public-read' : 'private');
         } catch (\Exception $e) {
-            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed.', $object['SourceFile'], $object['Key']), previous: $e);
+            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed.', $path, $key), previous: $e);
         }
 
-        if (!is_string($url) || '' === $url) {
-            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed because an invalid URL was returned.', $object['SourceFile'], $object['Key']));
-        }
-
-        return new UploadResponse($this->generateUrl($url, $object['Key']));
+        return new UploadResponse($this->generateUrl($this->s3Client->getObjectUrl($this->bucket, $key), $key));
     }
 
     /**
@@ -77,16 +68,6 @@ final readonly class FileClient extends AbstractFileClient
         ?string $localDirectory = null,
     ): DownloadResponse {
         $key = $this->validateKey($remoteKey);
-
-        try {
-            $body = $this->s3Client->getObject(['Bucket' => $this->bucket, 'Key' => $key])->get('Body');
-        } catch (\Exception $e) {
-            throw new RuntimeException(sprintf('Downloading the file "%s" failed.', $key), previous: $e);
-        }
-
-        if (!$body instanceof StreamInterface) {
-            throw new RuntimeException(sprintf('Downloading the file "%s" failed because the remote server failed to stream the contents.', $key));
-        }
 
         $directory = trim((string) $localDirectory);
 
@@ -108,11 +89,11 @@ final readonly class FileClient extends AbstractFileClient
         }
 
         try {
-            $filesystem->dumpFile($path, $body->getContents());
+            $this->s3Client->getObject($this->bucket, $key, $path);
         } catch (\Exception $e) {
             $filesystem->remove($path);
 
-            throw new RuntimeException(sprintf('Downloading the file "%s" failed because the file contents could not be written to "%s".', $key, $path), previous: $e);
+            throw new RuntimeException(sprintf('Downloading the file "%s" failed.', $key), previous: $e);
         }
 
         return new DownloadResponse($path);
@@ -127,11 +108,25 @@ final readonly class FileClient extends AbstractFileClient
         $key = $this->validateKey($remoteKey);
 
         try {
-            $this->s3Client->deleteObject(['Bucket' => $this->bucket, 'Key' => $key]);
+            $this->s3Client->deleteObject($this->bucket, $key);
         } catch (\Exception $e) {
             throw new RuntimeException(sprintf('Deleting the file "%s" failed.', $key), previous: $e);
         }
 
         return new DeleteResponse($key);
+    }
+
+    /**
+     * @see OneToMany\StorageBundle\Contract\Client\FileClientInterface
+     */
+    #[\Override]
+    public function signUrl(
+        string $remoteKey,
+        ?int $lifetime = null,
+    ): SignUrlResponse {
+        $key = $this->validateKey($remoteKey);
+        $lifetime = $this->validateLifetime($lifetime);
+
+        return new SignUrlResponse($this->s3Client->getSignedObjectUrl($this->bucket, $key, $lifetime));
     }
 }

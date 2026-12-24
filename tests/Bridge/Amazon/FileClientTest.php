@@ -2,18 +2,23 @@
 
 namespace OneToMany\StorageBundle\Tests\Bridge\Amazon;
 
-use Aws\MockHandler;
-use Aws\Result;
-use Aws\S3\S3Client;
-use GuzzleHttp\Psr7\Utils;
 use OneToMany\StorageBundle\Bridge\Amazon\FileClient;
+use OneToMany\StorageBundle\Bridge\Amazon\S3Client;
+use OneToMany\StorageBundle\Exception\InvalidArgumentException;
 use OneToMany\StorageBundle\Exception\RuntimeException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+use Uri\Rfc3986\Uri;
 
 use function dirname;
 use function file_exists;
+use function filesize;
+use function glob;
+use function hash_file;
+use function parse_str;
 use function pathinfo;
 use function realpath;
 use function sys_get_temp_dir;
@@ -28,14 +33,14 @@ final class FileClientTest extends TestCase
 {
     private const string PATH = __DIR__.'/../../../data/label.jpeg';
 
-    private MockHandler $handler;
+    private MockResponse $response;
 
     /** @var list<string> */
     private array $paths = [];
 
     protected function setUp(): void
     {
-        $this->handler = new MockHandler();
+        $this->response = new MockResponse();
     }
 
     protected function tearDown(): void
@@ -49,33 +54,35 @@ final class FileClientTest extends TestCase
 
     public function testUploadingFileIsPublicByDefault(): void
     {
-        $this->handler->append(new Result());
-
         $response = $this->createClient()->upload(self::PATH, 'ab/label.jpeg');
 
-        $this->assertStringEndsWith('/ab/label.jpeg', $response->getUrl());
-        $this->assertEquals('PutObject', $this->handler->getLastCommand()->getName());
-        $this->assertEquals('test-bucket', $this->handler->getLastCommand()['Bucket']);
-        $this->assertEquals('ab/label.jpeg', $this->handler->getLastCommand()['Key']);
-        $this->assertEquals('public-read', $this->handler->getLastRequest()?->getHeaderLine('x-amz-acl'));
+        $this->assertEquals('https://test-bucket.s3.amazonaws.com/ab/label.jpeg', $response->getUrl());
+        $this->assertEquals('PUT', $this->response->getRequestMethod());
+        $this->assertEquals('https://test-bucket.s3.amazonaws.com/ab/label.jpeg', $this->response->getRequestUrl());
+        $this->assertEquals('public-read', $this->getRequestHeader('x-amz-acl'));
     }
 
     public function testUploadingPublicFile(): void
     {
-        $this->handler->append(new Result());
-
         $this->createClient()->uploadPublic(self::PATH, 'label.jpeg', 'image/jpeg');
 
-        $this->assertEquals('public-read', $this->handler->getLastRequest()?->getHeaderLine('x-amz-acl'));
+        $this->assertEquals('public-read', $this->getRequestHeader('x-amz-acl'));
     }
 
     public function testUploadingPrivateFile(): void
     {
-        $this->handler->append(new Result());
-
         $this->createClient()->uploadPrivate(self::PATH, 'label.jpeg', 'image/jpeg');
 
-        $this->assertEquals('private', $this->handler->getLastRequest()?->getHeaderLine('x-amz-acl'));
+        $this->assertEquals('private', $this->getRequestHeader('x-amz-acl'));
+    }
+
+    public function testUploadingFileSignsContents(): void
+    {
+        $this->createClient()->upload(self::PATH, 'label.jpeg');
+
+        $this->assertEquals((string) filesize(self::PATH), $this->getRequestHeader('content-length'));
+        $this->assertEquals(hash_file('sha256', self::PATH), $this->getRequestHeader('x-amz-content-sha256'));
+        $this->assertStringContainsString('SignedHeaders=content-type;host;x-amz-acl;x-amz-content-sha256;x-amz-date,', $this->getRequestHeader('authorization'));
     }
 
     #[DataProvider('providerMimeTypeAndContentType')]
@@ -83,11 +90,9 @@ final class FileClientTest extends TestCase
         ?string $mimeType,
         string $contentType,
     ): void {
-        $this->handler->append(new Result());
-
         $this->createClient()->upload(self::PATH, 'label.jpeg', $mimeType);
 
-        $this->assertEquals($contentType, $this->handler->getLastRequest()?->getHeaderLine('Content-Type'));
+        $this->assertEquals($contentType, $this->getRequestHeader('content-type'));
     }
 
     /**
@@ -107,8 +112,6 @@ final class FileClientTest extends TestCase
 
     public function testUploadingFileWithCustomUrl(): void
     {
-        $this->handler->append(new Result());
-
         $response = $this->createClient('https://custom-url.example/')->upload(self::PATH, 'label.jpeg');
 
         $this->assertEquals('https://custom-url.example/label.jpeg', $response->getUrl());
@@ -116,7 +119,7 @@ final class FileClientTest extends TestCase
 
     public function testUploadingFileWrapsExceptions(): void
     {
-        $this->handler->append(new \Exception('Failed!'));
+        $this->response = new MockResponse('', ['error' => 'Failed!']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIsOrContains('to "label.jpeg" failed.');
@@ -129,15 +132,14 @@ final class FileClientTest extends TestCase
         string $key,
         string $extension,
     ): void {
-        $this->handler->append(new Result([
-            'Body' => Utils::streamFor('contents'),
-        ]));
+        $this->response = new MockResponse('contents');
 
         $path = $this->download($key);
 
         $this->assertStringEqualsFile($path, 'contents');
         $this->assertEquals($extension, pathinfo($path, PATHINFO_EXTENSION));
-        $this->assertEquals($key, $this->handler->getLastCommand()['Key']);
+        $this->assertEquals('GET', $this->response->getRequestMethod());
+        $this->assertStringEndsWith("/{$key}", $this->response->getRequestUrl());
     }
 
     /**
@@ -156,9 +158,7 @@ final class FileClientTest extends TestCase
 
     public function testDownloadingFileToLocalDirectory(): void
     {
-        $this->handler->append(new Result([
-            'Body' => Utils::streamFor('contents'),
-        ]));
+        $this->response = new MockResponse('contents');
 
         $directory = dirname(__DIR__, 3).'/var';
 
@@ -168,9 +168,7 @@ final class FileClientTest extends TestCase
     #[DataProvider('providerInvalidDirectory')]
     public function testDownloadingFileToInvalidDirectoryUsesSystemTempDirectory(?string $directory): void
     {
-        $this->handler->append(new Result([
-            'Body' => Utils::streamFor('contents'),
-        ]));
+        $this->response = new MockResponse('contents');
 
         $this->assertEquals(realpath(sys_get_temp_dir()), realpath(dirname($this->download('label.jpeg', $directory))));
     }
@@ -188,19 +186,38 @@ final class FileClientTest extends TestCase
         ];
     }
 
-    public function testDownloadingFileRequiresStream(): void
+    public function testDownloadingFileRemovesTemporaryFileOnFailure(): void
     {
-        $this->handler->append(new Result());
+        $this->response = new MockResponse((static function (): \Generator {
+            yield 'contents';
 
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageIsOrContains('failed to stream the contents');
+            throw new \RuntimeException('Failed!');
+        })());
 
-        $this->createClient()->download('label.jpeg');
+        $directory = dirname(__DIR__, 3).'/var';
+        $filesBefore = glob($directory.'/__onetomany__storage_*');
+
+        try {
+            $this->createClient()->download('label.jpeg', $directory);
+            $this->fail('The download should have failed.');
+        } catch (RuntimeException $e) {
+            $this->assertEquals('Downloading the file "label.jpeg" failed.', $e->getMessage());
+        }
+
+        $this->assertEquals($filesBefore, glob($directory.'/__onetomany__storage_*'));
+    }
+
+    public function testDownloadingFileDoesNotDecodeContents(): void
+    {
+        $this->response = new MockResponse('contents');
+        $this->download('label.jpeg');
+
+        $this->assertEquals('identity', $this->getRequestHeader('accept-encoding'));
     }
 
     public function testDownloadingFileWrapsExceptions(): void
     {
-        $this->handler->append(new \Exception('Failed!'));
+        $this->response = new MockResponse('', ['error' => 'Failed!']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIs('Downloading the file "label.jpeg" failed.');
@@ -210,16 +227,14 @@ final class FileClientTest extends TestCase
 
     public function testDeletingFile(): void
     {
-        $this->handler->append(new Result());
-
         $this->assertEquals('ab/label.jpeg', $this->createClient()->delete('/ab/label.jpeg')->getKey());
-        $this->assertEquals('DeleteObject', $this->handler->getLastCommand()->getName());
-        $this->assertEquals('ab/label.jpeg', $this->handler->getLastCommand()['Key']);
+        $this->assertEquals('DELETE', $this->response->getRequestMethod());
+        $this->assertStringEndsWith('/ab/label.jpeg', $this->response->getRequestUrl());
     }
 
     public function testDeletingFileWrapsExceptions(): void
     {
-        $this->handler->append(new \Exception('Failed!'));
+        $this->response = new MockResponse('', ['error' => 'Failed!']);
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageIs('Deleting the file "label.jpeg" failed.');
@@ -227,18 +242,73 @@ final class FileClientTest extends TestCase
         $this->createClient()->delete('label.jpeg');
     }
 
+    #[DataProvider('providerLifetimeAndExpires')]
+    public function testSigningUrl(
+        ?int $lifetime,
+        string $expires,
+    ): void {
+        $url = $this->createClient('https://custom-url.example/')->signUrl('/ab/label.jpeg', $lifetime)->getUrl();
+        parse_str((string) new Uri($url)->getRawQuery(), $query);
+
+        $this->assertStringStartsWith('https://test-bucket.s3.amazonaws.com/ab/label.jpeg?', $url);
+        $this->assertArrayHasKey('X-Amz-Expires', $query);
+        $this->assertEquals($expires, $query['X-Amz-Expires']);
+    }
+
+    /**
+     * @return list<array{?int, non-empty-string}>
+     */
+    public static function providerLifetimeAndExpires(): array
+    {
+        return [
+            [null, '900'],
+            [1, '1'],
+            [604800, '604800'],
+        ];
+    }
+
+    #[DataProvider('providerInvalidLifetime')]
+    public function testSigningUrlRequiresValidLifetime(int $lifetime): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIs("The lifetime must be between 1 and 604800 seconds, {$lifetime} provided.");
+
+        $this->createClient()->signUrl('label.jpeg', $lifetime);
+    }
+
+    /**
+     * @return list<array{int}>
+     */
+    public static function providerInvalidLifetime(): array
+    {
+        return [
+            [-1],
+            [0],
+            [604801],
+        ];
+    }
+
     private function createClient(?string $customUrl = null): FileClient
     {
-        $s3Client = new S3Client([
-            'region' => 'us-east-1',
-            'credentials' => [
-                'key' => 'key',
-                'secret' => 'secret',
-            ],
-            'handler' => $this->handler,
-        ]);
+        $s3Client = new S3Client('us-east-1', 'key', 'secret', retries: 0, httpClient: new MockHttpClient($this->response));
 
-        return new FileClient($s3Client, 'test-bucket', $customUrl);
+        return new FileClient($s3Client, 'test-bucket', $customUrl, 900);
+    }
+
+    private function getRequestHeader(string $name): string
+    {
+        $headers = $this->response->getRequestOptions()['headers'];
+        $this->assertIsArray($headers);
+
+        foreach ($headers as $header) {
+            $this->assertIsString($header);
+
+            if (str_starts_with(strtolower($header), "{$name}: ")) {
+                return substr($header, strlen($name) + 2);
+            }
+        }
+
+        $this->fail("The header \"{$name}\" was not sent.");
     }
 
     private function download(
