@@ -28,7 +28,7 @@
         "aws/aws-sdk-php-symfony": "^2.9",
         "friendsofphp/php-cs-fixer": "^3.95",
         "phpstan/phpstan": "^2.3",
-        "phpunit/phpunit": "^13.1.11"
+        "phpunit/phpunit": "^13.5"
     },
     "suggest": {
         "aws/aws-sdk-php-symfony": "Provides autowired AWS S3 client for S3 compatible storage services"
