@@ -11,8 +11,9 @@ use function sprintf;
 
 final readonly class Registry
 {
-    public function __construct(private ContainerInterface $files)
-    {
+    public function __construct(
+        private ContainerInterface $files,
+    ) {
     }
 
     /**
@@ -22,14 +23,12 @@ final readonly class Registry
      */
     public function get(string $vendor): FileClientInterface
     {
-        $client = null;
-
         try {
             $client = $this->files->get($vendor);
         } catch (ContainerExceptionInterface $e) {
         }
 
-        if (isset($e) || !$client instanceof FileClientInterface) {
+        if (isset($e) || !isset($client) || !$client instanceof FileClientInterface) {
             throw new InvalidArgumentException(sprintf('A storage client for the vendor "%s" could not be found.', $vendor), previous: $e ?? null);
         }
 

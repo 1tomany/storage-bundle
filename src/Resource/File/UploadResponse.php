@@ -7,8 +7,9 @@ final readonly class UploadResponse
     /**
      * @param non-empty-string $url
      */
-    public function __construct(public string $url)
-    {
+    public function __construct(
+        public string $url,
+    ) {
     }
 
     /**

@@ -7,8 +7,9 @@ final readonly class DownloadResponse
     /**
      * @param non-empty-string $path
      */
-    public function __construct(public string $path)
-    {
+    public function __construct(
+        public string $path,
+    ) {
     }
 
     /**

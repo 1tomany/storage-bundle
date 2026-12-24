@@ -7,8 +7,9 @@ final readonly class DeleteResponse
     /**
      * @param non-empty-string $key
      */
-    public function __construct(public string $key)
-    {
+    public function __construct(
+        public string $key,
+    ) {
     }
 
     /**
