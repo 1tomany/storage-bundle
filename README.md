@@ -6,7 +6,7 @@ This bundle makes it easy to upload files to remote storage services like Amazon
 
 Install the bundle using Composer:
 
-```
+```sh
 composer require 1tomany/storage-bundle
 ```
 
@@ -24,26 +24,26 @@ Below is the complete configuration for this bundle. To customize it for your Sy
 
 ```yaml
 onetomany_storage:
-    client: "amazon"
-    bucket: "storage-bucket"
+    client: 'amazon'
+    bucket: 'storage-bucket'
     custom_url: ~
 
     amazon_client:
-        bucket: "amazon-bucket"
-        custom_url: "https://dev.app-cdn.com"
-        s3_client: "s3_client_service_id"
+        bucket: 'amazon-bucket'
+        custom_url: 'https://dev.app-cdn.com'
+        s3_client: 's3_client_service_id'
 
     mock_client:
-        bucket: "mock-bucket"
-        custom_url: "https://mock.app-cdn.com"
+        bucket: 'mock-bucket'
+        custom_url: 'https://mock.app-cdn.com'
 ```
 
 #### `onetomany_storage.client`
 
 The storage client to use. Possible values are:
 
-- `"amazon"` Amazon S3 compatible client
-- `"mock"` A mock client for testing
+- `amazon` Amazon S3 compatible client
+- `mock` A mock client for testing
 
 These values correspond to the `key` for each service with the tag `onetomany.storage.client`. You can add your own client by implementing the `OneToMany\StorageBundle\Contract\Client\ClientInterface` interface and tagging it with the tag `onetomany.storage.client` and a `key` value other than the ones above.
 
@@ -57,7 +57,7 @@ The URL used to reference the uploaded file instead of the canonical URL returne
 
 ```yaml
 onetomany_storage:
-    custom_url: "https://files.app-cdn.com"
+    custom_url: 'https://files.app-cdn.com'
 ```
 
 When set, if an object with the key `users/10/files/avatar.png` was uploaded, the following URL would be returned:
@@ -101,10 +101,10 @@ You'll also have to update the `config/packages/aws.yaml` file to use a differen
 aws:
     version: latest
     region: auto
-    endpoint: "%env(AWS_ENDPOINT)%"
+    endpoint: '%env(AWS_ENDPOINT)%"'
     credentials:
-        key: "%env(AWS_KEY)%"
-        secret: "%env(AWS_SECRET)%"
+        key: '%env(AWS_KEY)%'
+        secret: '%env(AWS_SECRET)%'
 ```
 
 ## Using actions
