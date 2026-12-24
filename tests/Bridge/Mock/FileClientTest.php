@@ -11,13 +11,17 @@ use PHPUnit\Framework\TestCase;
 
 #[Group('UnitTests')]
 #[Group('BridgeTests')]
+#[Group('MockTests')]
 final class FileClientTest extends TestCase
 {
     private const string PATH = __DIR__.'/../../.data/label.jpeg';
 
     #[DataProvider('providerCustomUrlKeyAndUrl')]
-    public function testUploadingFileGeneratesUrl(?string $customUrl, string $key, string $url): void
-    {
+    public function testUploadingFileGeneratesUrl(
+        ?string $customUrl,
+        string $key,
+        string $url,
+    ): void {
         $this->assertEquals($url, new FileClient('mock-bucket', $customUrl)->upload(self::PATH, $key)->getUrl());
     }
 
@@ -87,7 +91,11 @@ final class FileClientTest extends TestCase
      */
     public static function providerEmptyKey(): array
     {
-        return [[''], [' '], ['/']];
+        return [
+            [''],
+            [' '],
+            ['/'],
+        ];
     }
 
     public function testDownloadingFileIsNotImplemented(): void

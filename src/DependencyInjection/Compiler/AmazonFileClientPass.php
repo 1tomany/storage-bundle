@@ -18,6 +18,11 @@ class AmazonFileClientPass implements CompilerPassInterface
 {
     /**
      * @see Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface
+     *
+     * @throws RuntimeException when the AWS SDK is required but not found
+     * @throws InvalidArgumentException when the $s3Client argument is not a service reference
+     * @throws InvalidArgumentException when the $s3Client argument does not reference a class
+     * @throws InvalidArgumentException when the $s3Client argument is not an instance of {@see Aws\S3\S3ClientInterface}
      */
     #[\Override]
     public function process(ContainerBuilder $container): void

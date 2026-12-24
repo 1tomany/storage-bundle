@@ -23,6 +23,7 @@ use const PATHINFO_EXTENSION;
 
 #[Group('UnitTests')]
 #[Group('BridgeTests')]
+#[Group('AmazonTests')]
 final class FileClientTest extends TestCase
 {
     private const string PATH = __DIR__.'/../../.data/label.jpeg';
@@ -78,8 +79,10 @@ final class FileClientTest extends TestCase
     }
 
     #[DataProvider('providerMimeTypeAndContentType')]
-    public function testUploadingFileSetsContentType(?string $mimeType, string $contentType): void
-    {
+    public function testUploadingFileSetsContentType(
+        ?string $mimeType,
+        string $contentType,
+    ): void {
         $this->handler->append(new Result());
 
         $this->createClient()->upload(self::PATH, 'label.jpeg', $mimeType);
@@ -122,8 +125,10 @@ final class FileClientTest extends TestCase
     }
 
     #[DataProvider('providerKeyAndExtension')]
-    public function testDownloadingFile(string $key, string $extension): void
-    {
+    public function testDownloadingFile(
+        string $key,
+        string $extension,
+    ): void {
         $this->handler->append(new Result([
             'Body' => Utils::streamFor('contents'),
         ]));
@@ -175,7 +180,12 @@ final class FileClientTest extends TestCase
      */
     public static function providerInvalidDirectory(): array
     {
-        return [[null], [''], [__FILE__], [__DIR__.'/missing']];
+        return [
+            [null],
+            [''],
+            [__FILE__],
+            [__DIR__.'/missing'],
+        ];
     }
 
     public function testDownloadingFileRequiresStream(): void
@@ -231,8 +241,10 @@ final class FileClientTest extends TestCase
         return new FileClient($s3Client, 'test-bucket', $customUrl);
     }
 
-    private function download(string $key, ?string $directory = null): string
-    {
+    private function download(
+        string $key,
+        ?string $directory = null,
+    ): string {
         return $this->paths[] = $this->createClient()->download($key, $directory)->getPath();
     }
 }

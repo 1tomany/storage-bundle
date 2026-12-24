@@ -48,7 +48,7 @@ abstract readonly class AbstractFileClient implements FileClientInterface
     /**
      * @return non-empty-string
      *
-     * @throws InvalidArgumentException when the trimmed path is empty
+     * @throws InvalidArgumentException when the path is empty
      * @throws InvalidArgumentException when the path is not a readable file
      */
     protected function validatePath(string $path): string
