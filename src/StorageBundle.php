@@ -2,17 +2,12 @@
 
 namespace OneToMany\StorageBundle;
 
-use OneToMany\StorageBundle\Action\DeleteAction;
-use OneToMany\StorageBundle\Action\DownloadAction;
-use OneToMany\StorageBundle\Action\UploadAction;
-use OneToMany\StorageBundle\Client\Amazon\AmazonClient;
-use OneToMany\StorageBundle\Client\Mock\MockClient;
-use OneToMany\StorageBundle\Contract\Action\DeleteActionInterface;
-use OneToMany\StorageBundle\Contract\Action\DownloadActionInterface;
-use OneToMany\StorageBundle\Contract\Action\UploadActionInterface;
-use OneToMany\StorageBundle\Contract\Client\ClientInterface;
-use OneToMany\StorageBundle\DependencyInjection\Compiler\AmazonClientPass;
-use OneToMany\StorageBundle\Factory\ClientFactory;
+use OneToMany\StorageBundle\Bridge\Amazon\FileClient as AmazonFileClient;
+use OneToMany\StorageBundle\Bridge\Mock\FileClient as MockFileClient;
+use OneToMany\StorageBundle\Contract\Client\FileClientInterface;
+use OneToMany\StorageBundle\Contract\StorageClientInterface;
+use OneToMany\StorageBundle\DependencyInjection\Compiler\AmazonFileClientPass;
+use OneToMany\StorageBundle\Resource\Registry;
 use Symfony\Component\Config\Definition\Configurator\DefinitionConfigurator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -28,11 +23,16 @@ class StorageBundle extends AbstractBundle
     /**
      * @see Symfony\Component\HttpKernel\Bundle\BundleInterface
      */
+    #[\Override]
     public function build(ContainerBuilder $container): void
     {
         parent::build($container);
 
-        $container->addCompilerPass(new AmazonClientPass());
+        $container
+            ->registerForAutoconfiguration(FileClientInterface::class)
+            ->addTag('onetomany.storage.file_client');
+
+        $container->addCompilerPass(new AmazonFileClientPass());
     }
 
     /**
@@ -40,13 +40,14 @@ class StorageBundle extends AbstractBundle
      *
      * @param DefinitionConfigurator<'array'> $definition
      */
+    #[\Override]
     public function configure(DefinitionConfigurator $definition): void
     {
         $definition
             ->rootNode()
                 ->addDefaultsIfNotSet()
                 ->children()
-                    ->stringNode('client')
+                    ->stringNode('vendor')
                         ->cannotBeEmpty()
                         ->defaultValue('mock')
                     ->end()
@@ -93,7 +94,7 @@ class StorageBundle extends AbstractBundle
      * @see Symfony\Component\DependencyInjection\Extension\ConfigurableExtensionInterface
      *
      * @param array{
-     *   client: non-empty-string,
+     *   vendor: non-empty-lowercase-string,
      *   bucket: non-empty-string,
      *   custom_url: ?non-empty-string,
      *   amazon_client: array{
@@ -107,38 +108,41 @@ class StorageBundle extends AbstractBundle
      *   },
      * } $config
      */
-    public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
-    {
+    #[\Override]
+    public function loadExtension(
+        array $config,
+        ContainerConfigurator $container,
+        ContainerBuilder $builder,
+    ): void {
         $container
             ->services()
-                // Factories
-                ->set(ClientFactory::class)
-                    ->arg('$container', tagged_locator('onetomany.storage.client', 'key'))
+                // Storage Client
+                ->set(Registry::class)
+                    ->arg('$files', tagged_locator('onetomany.storage.file_client', 'vendor'))
+                ->set(StorageClient::class)
+                    ->arg('$vendor', $config['vendor'])
+                    ->arg('$registry', service(Registry::class))
+                    ->alias(StorageClientInterface::class, service(StorageClient::class))
 
-                // Actions
-                ->set(DeleteAction::class)
-                    ->arg('$client', service(ClientInterface::class))
-                    ->alias(DeleteActionInterface::class, service(DeleteAction::class))
-                ->set(DownloadAction::class)
-                    ->arg('$client', service(ClientInterface::class))
-                    ->alias(DownloadActionInterface::class, service(DownloadAction::class))
-                ->set(UploadAction::class)
-                    ->arg('$client', service(ClientInterface::class))
-                    ->alias(UploadActionInterface::class, service(UploadAction::class))
-
-                // Clients
-                ->set(ClientInterface::class)
-                    ->factory([service(ClientFactory::class), 'create'])
-                    ->arg('$service', $config['client'])
-                ->set(AmazonClient::class)
-                    ->tag('onetomany.storage.client', ['key' => 'amazon'])
-                    ->arg('$s3Client', service($config['amazon_client']['s3_client']))
-                    ->arg('$bucket', $config['amazon_client']['bucket'] ?? $config['bucket'])
-                    ->arg('$customUrl', $config['amazon_client']['custom_url'] ?? $config['custom_url'])
-                ->set(MockClient::class)
-                    ->tag('onetomany.storage.client', ['key' => 'mock'])
+                // File Clients
+                ->set(MockFileClient::class)
+                    ->tag('onetomany.storage.file_client', ['vendor' => 'mock'])
                     ->arg('$bucket', $config['mock_client']['bucket'] ?? $config['bucket'])
                     ->arg('$customUrl', $config['mock_client']['custom_url'] ?? $config['custom_url'])
         ;
+
+        // The value of an environment variable isn't known until runtime
+        $builder->resolveEnvPlaceholders($config['vendor'], null, $envVars);
+
+        if ('amazon' === $config['vendor'] || [] !== ($envVars ?? [])) {
+            $container
+                ->services()
+                    ->set(AmazonFileClient::class)
+                        ->tag('onetomany.storage.file_client', ['vendor' => 'amazon'])
+                        ->arg('$s3Client', service($config['amazon_client']['s3_client']))
+                        ->arg('$bucket', $config['amazon_client']['bucket'] ?? $config['bucket'])
+                        ->arg('$customUrl', $config['amazon_client']['custom_url'] ?? $config['custom_url'])
+            ;
+        }
     }
 }
