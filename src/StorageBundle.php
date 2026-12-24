@@ -23,6 +23,7 @@ class StorageBundle extends AbstractBundle
     /**
      * @see Symfony\Component\HttpKernel\Bundle\BundleInterface
      */
+    #[\Override]
     public function build(ContainerBuilder $container): void
     {
         parent::build($container);
@@ -39,6 +40,7 @@ class StorageBundle extends AbstractBundle
      *
      * @param DefinitionConfigurator<'array'> $definition
      */
+    #[\Override]
     public function configure(DefinitionConfigurator $definition): void
     {
         $definition
@@ -106,8 +108,12 @@ class StorageBundle extends AbstractBundle
      *   },
      * } $config
      */
-    public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
-    {
+    #[\Override]
+    public function loadExtension(
+        array $config,
+        ContainerConfigurator $container,
+        ContainerBuilder $builder,
+    ): void {
         $container
             ->services()
                 // Storage Client
