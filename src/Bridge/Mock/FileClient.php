@@ -6,6 +6,7 @@ use OneToMany\StorageBundle\Bridge\AbstractFileClient;
 use OneToMany\StorageBundle\Exception\RuntimeException;
 use OneToMany\StorageBundle\Resource\File\DeleteResponse;
 use OneToMany\StorageBundle\Resource\File\DownloadResponse;
+use OneToMany\StorageBundle\Resource\File\SignUrlResponse;
 use OneToMany\StorageBundle\Resource\File\UploadResponse;
 
 use function sprintf;
@@ -25,9 +26,8 @@ final readonly class FileClient extends AbstractFileClient
         $this->validatePath($localPath);
 
         $key = $this->validateKey($remoteKey);
-        $url = sprintf('https://mock-storage.service/%s/%s', $this->bucket, $key);
 
-        return new UploadResponse($this->generateUrl($url, $key));
+        return new UploadResponse($this->generateUrl($this->getObjectUrl($key), $key));
     }
 
     /**
@@ -48,5 +48,28 @@ final readonly class FileClient extends AbstractFileClient
     public function delete(string $remoteKey): DeleteResponse
     {
         return new DeleteResponse($this->validateKey($remoteKey));
+    }
+
+    /**
+     * @see OneToMany\StorageBundle\Contract\Client\FileClientInterface
+     */
+    #[\Override]
+    public function signUrl(
+        string $remoteKey,
+        ?int $lifetime = null,
+    ): SignUrlResponse {
+        $url = $this->getObjectUrl($this->validateKey($remoteKey));
+
+        return new SignUrlResponse(sprintf('%s?lifetime=%d', $url, $this->validateLifetime($lifetime)));
+    }
+
+    /**
+     * @param non-empty-string $key
+     *
+     * @return non-empty-string
+     */
+    private function getObjectUrl(string $key): string
+    {
+        return sprintf('https://mock-storage.service/%s/%s', $this->bucket, $key);
     }
 }

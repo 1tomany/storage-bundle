@@ -110,4 +110,52 @@ final class FileClientTest extends TestCase
     {
         $this->assertEquals('label.jpeg', new FileClient('mock-bucket')->delete('/label.jpeg')->getKey());
     }
+
+    #[DataProvider('providerLifetimeAndUrl')]
+    public function testSigningUrlIgnoresCustomUrl(
+        ?int $lifetime,
+        string $url,
+    ): void {
+        $this->assertEquals($url, new FileClient('mock-bucket', 'https://custom-url.example', 900)->signUrl('/ab/file.jpeg', $lifetime)->getUrl());
+    }
+
+    /**
+     * @return list<array{?int, non-empty-string}>
+     */
+    public static function providerLifetimeAndUrl(): array
+    {
+        return [
+            [null, 'https://mock-storage.service/mock-bucket/ab/file.jpeg?lifetime=900'],
+            [60, 'https://mock-storage.service/mock-bucket/ab/file.jpeg?lifetime=60'],
+        ];
+    }
+
+    #[DataProvider('providerEmptyKey')]
+    public function testSigningUrlRequiresNonEmptyKey(string $key): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIs('The key cannot be empty.');
+
+        new FileClient('mock-bucket')->signUrl($key);
+    }
+
+    #[DataProvider('providerInvalidLifetime')]
+    public function testSigningUrlRequiresValidLifetime(int $lifetime): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIsOrContains('The lifetime must be between');
+
+        new FileClient('mock-bucket')->signUrl('label.jpeg', $lifetime);
+    }
+
+    /**
+     * @return list<array{int}>
+     */
+    public static function providerInvalidLifetime(): array
+    {
+        return [
+            [0],
+            [604801],
+        ];
+    }
 }

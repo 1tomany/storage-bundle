@@ -15,9 +15,12 @@ use function trim;
 
 abstract readonly class AbstractFileClient implements FileClientInterface
 {
+    protected const int MAX_LIFETIME = 604800;
+
     public function __construct(
         protected string $bucket,
         protected ?string $customUrl = null,
+        protected int $signedUrlLifetime = 3600,
     ) {
     }
 
@@ -76,6 +79,22 @@ abstract readonly class AbstractFileClient implements FileClientInterface
         }
 
         return $key;
+    }
+
+    /**
+     * @return int<1, self::MAX_LIFETIME>
+     *
+     * @throws InvalidArgumentException when the lifetime is less than one second or greater than seven days
+     */
+    protected function validateLifetime(?int $lifetime): int
+    {
+        $lifetime ??= $this->signedUrlLifetime;
+
+        if ($lifetime < 1 || $lifetime > self::MAX_LIFETIME) {
+            throw new InvalidArgumentException(sprintf('The lifetime must be between 1 and %d seconds, %d provided.', self::MAX_LIFETIME, $lifetime));
+        }
+
+        return $lifetime;
     }
 
     /**

@@ -2,7 +2,6 @@
 
 namespace OneToMany\StorageBundle\Tests;
 
-use Aws\S3\S3Client;
 use OneToMany\StorageBundle\Bridge\AbstractFileClient;
 use OneToMany\StorageBundle\Bridge\Amazon\FileClient as AmazonFileClient;
 use OneToMany\StorageBundle\Bridge\Mock\FileClient as MockFileClient;
@@ -11,6 +10,7 @@ use OneToMany\StorageBundle\Contract\StorageClientInterface;
 use OneToMany\StorageBundle\Exception\InvalidArgumentException;
 use OneToMany\StorageBundle\Resource\File\DeleteResponse;
 use OneToMany\StorageBundle\Resource\File\DownloadResponse;
+use OneToMany\StorageBundle\Resource\File\SignUrlResponse;
 use OneToMany\StorageBundle\Resource\File\UploadResponse;
 use OneToMany\StorageBundle\StorageBundle;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -19,8 +19,9 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\DependencyInjection\Exception\ServiceNotFoundException;
 use Symfony\Component\DependencyInjection\Extension\ExtensionInterface;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 
 use function assert;
 use function sys_get_temp_dir;
@@ -59,30 +60,135 @@ final class StorageBundleTest extends TestCase
         $provider = [
             [[], 'mock', MockFileClient::class],
             [['vendor' => 'mock'], 'mock', MockFileClient::class],
-            [['vendor' => 'amazon'], 'amazon', AmazonFileClient::class],
+            [['vendor' => 'amazon', 'amazon_client' => ['credentials' => ['key' => 'key', 'secret' => 'secret']]], 'amazon', AmazonFileClient::class],
         ];
 
         return $provider;
     }
 
-    public function testStorageClientDoesNotRequireAmazonS3ClientWhenVendorIsNotAmazon(): void
+    #[DataProvider('providerMissingCredentials')]
+    public function testStorageClientRequiresCredentialsWhenVendorIsAmazon(?string $key, ?string $secret): void
     {
-        $container = $this->createContainer(['vendor' => 'mock']);
-        $container->removeDefinition('aws.s3');
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessageIs('The key and secret used to sign requests cannot be empty.');
 
-        $this->assertInstanceOf(MockFileClient::class, $this->getStorageClient($container)->files);
-        $this->assertFalse($container->hasDefinition(AmazonFileClient::class));
+        $this->createStorageClient([
+            'vendor' => 'amazon',
+            'amazon_client' => [
+                'credentials' => [
+                    'key' => $key,
+                    'secret' => $secret,
+                ],
+            ],
+        ]);
     }
 
-    public function testStorageClientRequiresAmazonS3ClientWhenVendorIsAmazon(): void
+    /**
+     * @return list<array{?string, ?string}>
+     */
+    public static function providerMissingCredentials(): array
     {
-        $container = $this->createContainer(['vendor' => 'amazon']);
-        $container->removeDefinition('aws.s3');
+        return [
+            [null, null],
+            ['key', null],
+            [null, 'secret'],
+        ];
+    }
 
-        $this->expectException(ServiceNotFoundException::class);
-        $this->expectExceptionMessageIsOrContains('aws.s3');
+    public function testAmazonClientSupportsAwsSdkOptions(): void
+    {
+        $container = $this->createContainer([
+            'vendor' => 'amazon',
+            'bucket' => 'default',
+            'amazon_client' => [
+                'version' => 'latest',
+                'region' => 'auto',
+                'endpoint' => 'https://storage.example',
+                'use_path_style_endpoint' => true,
+                'credentials' => [
+                    'key' => 'key',
+                    'secret' => 'secret',
+                    'token' => 'token',
+                ],
+                'retries' => 0,
+                'http' => [
+                    'connect_timeout' => 5,
+                    'timeout' => 30,
+                ],
+            ],
+        ]);
 
-        $this->getStorageClient($container);
+        $response = new MockResponse();
+        $container->register('http_client', MockHttpClient::class)->setArguments([$response]);
+
+        $this->getStorageClient($container)->files->upload(__DIR__.'/../data/label.jpeg', 'label.jpeg');
+
+        $options = $response->getRequestOptions();
+        $this->assertIsArray($options['normalized_headers']);
+
+        $this->assertEquals('https://storage.example/default/label.jpeg', $response->getRequestUrl());
+        $this->assertEquals(['x-amz-security-token: token'], $options['normalized_headers']['x-amz-security-token']);
+        $this->assertEquals(5.0, $options['max_connect_duration']);
+        $this->assertEquals(30.0, $options['max_duration']);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[DataProvider('providerConfigAndSignedUrlLifetime')]
+    public function testSignedUrlLifetimeIsConfigurable(
+        array $config,
+        int $lifetime,
+    ): void {
+        $_ENV['SIGNED_URL_LIFETIME'] = '120';
+
+        try {
+            $url = $this->createStorageClient($config)->files->signUrl('label.jpeg')->getUrl();
+        } finally {
+            unset($_ENV['SIGNED_URL_LIFETIME']);
+        }
+
+        $this->assertStringEndsWith("?lifetime={$lifetime}", $url);
+    }
+
+    /**
+     * @return list<
+     *   array{
+     *     array<string, mixed>,
+     *     positive-int,
+     *   },
+     * >
+     */
+    public static function providerConfigAndSignedUrlLifetime(): array
+    {
+        $provider = [
+            [[], 3600],
+            [['signed_url_lifetime' => 60], 60],
+            [['signed_url_lifetime' => 60, 'mock_client' => ['signed_url_lifetime' => 90]], 90],
+            [['signed_url_lifetime' => '%env(int:SIGNED_URL_LIFETIME)%'], 120],
+        ];
+
+        return $provider;
+    }
+
+    #[DataProvider('providerInvalidSignedUrlLifetime')]
+    public function testSignedUrlLifetimeMustBeValid(int $lifetime): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessageIsOrContains('onetomany_storage.signed_url_lifetime');
+
+        $this->createStorageClient(['signed_url_lifetime' => $lifetime]);
+    }
+
+    /**
+     * @return list<array{int}>
+     */
+    public static function providerInvalidSignedUrlLifetime(): array
+    {
+        return [
+            [0],
+            [604801],
+        ];
     }
 
     /**
@@ -98,6 +204,7 @@ final class StorageBundleTest extends TestCase
         try {
             $storageClient = $this->createStorageClient([
                 'vendor' => '%env(STORAGE_VENDOR)%',
+                'amazon_client' => ['credentials' => ['key' => 'key', 'secret' => 'secret']],
             ]);
 
             $this->assertEquals($vendor, $storageClient->vendor);
@@ -182,6 +289,14 @@ final class StorageBundleTest extends TestCase
             {
                 throw new \LogicException('Not implemented!');
             }
+
+            #[\Override]
+            public function signUrl(
+                string $remoteKey,
+                ?int $lifetime = null,
+            ): SignUrlResponse {
+                throw new \LogicException('Not implemented!');
+            }
         };
 
         $container = $this->createContainer([
@@ -238,7 +353,6 @@ final class StorageBundleTest extends TestCase
         $container = new ContainerBuilder();
         $container->setParameter('kernel.environment', 'test');
         $container->setParameter('kernel.build_dir', sys_get_temp_dir());
-        $container->register('aws.s3', S3Client::class)->setArguments([['region' => 'us-east-1']]);
 
         $bundle = new StorageBundle();
         $bundle->build($container);
