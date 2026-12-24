@@ -34,8 +34,11 @@ final class StorageBundleTest extends TestCase
      * @param class-string<FileClientInterface> $class
      */
     #[DataProvider('providerConfigVendorAndClass')]
-    public function testStorageClientUsesConfiguredVendor(array $config, string $vendor, string $class): void
-    {
+    public function testStorageClientUsesConfiguredVendor(
+        array $config,
+        string $vendor,
+        string $class,
+    ): void {
         $storageClient = $this->createStorageClient($config);
 
         $this->assertEquals($vendor, $storageClient->vendor);
@@ -43,7 +46,13 @@ final class StorageBundleTest extends TestCase
     }
 
     /**
-     * @return list<array{array<string, mixed>, non-empty-lowercase-string, class-string<FileClientInterface>}>
+     * @return list<
+     *   array{
+     *     array<string, mixed>,
+     *     non-empty-lowercase-string,
+     *     class-string<FileClientInterface>,
+     *   },
+     * >
      */
     public static function providerConfigVendorAndClass(): array
     {
@@ -80,12 +89,16 @@ final class StorageBundleTest extends TestCase
      * @param class-string<FileClientInterface> $class
      */
     #[DataProvider('providerVendorAndClass')]
-    public function testStorageClientUsesVendorFromEnvironmentVariable(string $vendor, string $class): void
-    {
+    public function testStorageClientUsesVendorFromEnvironmentVariable(
+        string $vendor,
+        string $class,
+    ): void {
         $_ENV['STORAGE_VENDOR'] = $vendor;
 
         try {
-            $storageClient = $this->createStorageClient(['vendor' => '%env(STORAGE_VENDOR)%']);
+            $storageClient = $this->createStorageClient([
+                'vendor' => '%env(STORAGE_VENDOR)%',
+            ]);
 
             $this->assertEquals($vendor, $storageClient->vendor);
             $this->assertInstanceOf($class, $storageClient->files);
@@ -95,26 +108,41 @@ final class StorageBundleTest extends TestCase
     }
 
     /**
-     * @return list<array{non-empty-lowercase-string, class-string<FileClientInterface>}>
+     * @return list<
+     *   array{
+     *     non-empty-lowercase-string,
+     *     class-string<FileClientInterface>,
+     *   },
+     * >
      */
     public static function providerVendorAndClass(): array
     {
-        return [['mock', MockFileClient::class], ['amazon', AmazonFileClient::class]];
+        return [
+            ['mock', MockFileClient::class],
+            ['amazon', AmazonFileClient::class],
+        ];
     }
 
     /**
      * @param array<string, mixed> $config
      */
     #[DataProvider('providerConfigAndUrl')]
-    public function testClientOptionsOverrideDefaultOptions(array $config, string $url): void
-    {
-        $response = $this->createStorageClient($config)->files->upload(__DIR__.'/.data/label.jpeg', 'label.jpeg');
+    public function testClientOptionsOverrideDefaultOptions(
+        array $config,
+        string $url,
+    ): void {
+        $response = $this->createStorageClient($config)->files->upload(__DIR__.'/../data/label.jpeg', 'label.jpeg');
 
         $this->assertEquals($url, $response->getUrl());
     }
 
     /**
-     * @return list<array{array<string, mixed>, non-empty-string}>
+     * @return list<
+     *   array{
+     *     array<string, mixed>,
+     *     non-empty-string,
+     *   },
+     * >
      */
     public static function providerConfigAndUrl(): array
     {
@@ -131,24 +159,39 @@ final class StorageBundleTest extends TestCase
     public function testStorageClientUsesAutoconfiguredFileClient(): void
     {
         $fileClient = new #[AsTaggedItem('custom')] readonly class('bucket') extends AbstractFileClient {
-            public function upload(string $localPath, string $remoteKey, ?string $mimeType = null, bool $isPublic = true): UploadResponse
-            {
+            #[\Override]
+            public function upload(
+                string $localPath,
+                string $remoteKey,
+                ?string $mimeType = null,
+                bool $isPublic = true,
+            ): UploadResponse {
                 throw new \LogicException('Not implemented!');
             }
 
-            public function download(string $remoteKey, ?string $localDirectory = null): DownloadResponse
-            {
+            #[\Override]
+            public function download(
+                string $remoteKey,
+                ?string $localDirectory = null,
+            ): DownloadResponse {
                 throw new \LogicException('Not implemented!');
             }
 
+            #[\Override]
             public function delete(string $remoteKey): DeleteResponse
             {
                 throw new \LogicException('Not implemented!');
             }
         };
 
-        $container = $this->createContainer(['vendor' => 'custom']);
-        $container->register('app.file_client', $fileClient::class)->setAutoconfigured(true)->setArgument('$bucket', 'bucket');
+        $container = $this->createContainer([
+            'vendor' => 'custom',
+        ]);
+
+        $container
+            ->register('app.file_client', $fileClient::class)
+            ->setAutoconfigured(true)
+            ->setArgument('$bucket', 'bucket');
 
         $this->assertInstanceOf($fileClient::class, $this->getStorageClient($container)->files);
     }

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('MockTests')]
 final class FileClientTest extends TestCase
 {
-    private const string PATH = __DIR__.'/../../.data/label.jpeg';
+    private const string PATH = __DIR__.'/../../../data/label.jpeg';
 
     #[DataProvider('providerCustomUrlKeyAndUrl')]
     public function testUploadingFileGeneratesUrl(

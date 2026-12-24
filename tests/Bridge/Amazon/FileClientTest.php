@@ -26,7 +26,7 @@ use const PATHINFO_EXTENSION;
 #[Group('AmazonTests')]
 final class FileClientTest extends TestCase
 {
-    private const string PATH = __DIR__.'/../../.data/label.jpeg';
+    private const string PATH = __DIR__.'/../../../data/label.jpeg';
 
     private MockHandler $handler;
 
