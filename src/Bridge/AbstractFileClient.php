@@ -67,7 +67,7 @@ abstract readonly class AbstractFileClient implements FileClientInterface
     /**
      * @return non-empty-string
      *
-     * @throws InvalidArgumentException when the trimmed key is empty
+     * @throws InvalidArgumentException when the key is empty
      */
     protected function validateKey(string $key): string
     {

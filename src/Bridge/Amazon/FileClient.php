@@ -43,32 +43,29 @@ final readonly class FileClient extends AbstractFileClient
         ?string $mimeType = null,
         bool $isPublic = true,
     ): UploadResponse {
-        $path = $this->validatePath($localPath);
-        $key = $this->validateKey($remoteKey);
-
         $object = [
             'Bucket' => $this->bucket,
-            'Key' => $key,
+            'Key' => $this->validateKey($remoteKey),
             'ACL' => $isPublic ? 'public-read' : 'private',
-            'SourceFile' => $path,
+            'SourceFile' => $this->validatePath($localPath),
         ];
 
-        // The AWS SDK guesses the type from the file extension without this
-        if ('' !== $mimeType = strtolower(trim((string) $mimeType))) {
-            $object['ContentType'] = $mimeType;
+        // The AWS SDK guesses the type from the extension otherwise
+        if ('' !== $mimeType = trim((string) $mimeType)) {
+            $object['ContentType'] = strtolower($mimeType);
         }
 
         try {
             $url = $this->s3Client->putObject($object)->get('ObjectURL');
         } catch (\Exception $e) {
-            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed.', $path, $key), previous: $e);
+            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed.', $object['SourceFile'], $object['Key']), previous: $e);
         }
 
         if (!is_string($url) || '' === $url) {
-            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed because an invalid URL was returned.', $path, $key));
+            throw new RuntimeException(sprintf('Uploading the file "%s" to "%s" failed because an invalid URL was returned.', $object['SourceFile'], $object['Key']));
         }
 
-        return new UploadResponse($this->generateUrl($url, $key));
+        return new UploadResponse($this->generateUrl($url, $object['Key']));
     }
 
     /**
@@ -98,11 +95,14 @@ final readonly class FileClient extends AbstractFileClient
         }
 
         $filesystem = new Filesystem();
-        $extension = Path::getExtension($key, true);
+
+        if ('' !== $extension = Path::getExtension($key, true)) {
+            $extension = sprintf('.%s', $extension);
+        }
 
         try {
             /** @var non-empty-string $path */
-            $path = $filesystem->tempnam($directory, self::PREFIX, '' !== $extension ? ".{$extension}" : '');
+            $path = $filesystem->tempnam($directory, self::PREFIX, $extension);
         } catch (FilesystemExceptionInterface $e) {
             throw new RuntimeException(sprintf('Downloading the file "%s" failed because a temporary file could not be created.', $key), previous: $e);
         }
@@ -127,10 +127,7 @@ final readonly class FileClient extends AbstractFileClient
         $key = $this->validateKey($remoteKey);
 
         try {
-            $this->s3Client->deleteObject([
-                'Bucket' => $this->bucket,
-                'Key' => $key,
-            ]);
+            $this->s3Client->deleteObject(['Bucket' => $this->bucket, 'Key' => $key]);
         } catch (\Exception $e) {
             throw new RuntimeException(sprintf('Deleting the file "%s" failed.', $key), previous: $e);
         }
