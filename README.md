@@ -24,7 +24,7 @@ Below is the complete configuration for this bundle. To customize it for your Sy
 
 ```yaml
 onetomany_storage:
-    client: 'amazon'
+    vendor: 'amazon'
     bucket: 'storage-bucket'
     custom_url: ~
 
@@ -38,16 +38,18 @@ onetomany_storage:
         custom_url: 'https://mock.app-cdn.com'
 ```
 
-#### `onetomany_storage.client`
+#### `onetomany_storage.vendor`
 
-The storage client to use. Possible values are:
+The storage vendor to use. Possible values are:
 
 - `amazon` Amazon S3 compatible client
-- `mock` A mock client for testing
+- `mock` A mock client for testing (default)
 
-These values correspond to the `key` for each service with the tag `onetomany.storage.client`. You can add your own client by implementing the `OneToMany\StorageBundle\Contract\Client\ClientInterface` interface and tagging it with the tag `onetomany.storage.client` and a `key` value other than the ones above.
+You can also [add your own vendor](#adding-a-vendor).
 
-#### `onetomany_storage.client`
+The AWS SDK bundle is only required when the vendor is `amazon` or an environment variable, like `'%env(STORAGE_VENDOR)%'`.
+
+#### `onetomany_storage.bucket`
 
 The bucket where files will be uploaded.
 
@@ -101,77 +103,119 @@ You'll also have to update the `config/packages/aws.yaml` file to use a differen
 aws:
     version: latest
     region: auto
-    endpoint: '%env(AWS_ENDPOINT)%"'
+    endpoint: '%env(AWS_ENDPOINT)%'
     credentials:
         key: '%env(AWS_KEY)%'
         secret: '%env(AWS_SECRET)%'
 ```
 
-## Using actions
+## Usage
 
-This bundle registers a factory in the the Symfony container that will create a storage client object. Each storage client class implements a common interface: `OneToMany\StorageBundle\Contract\Client\ClientInterface`. When an object of this type is injected into a class, the Symfony container will create the client object defined by the value stored in the `onetomany_storage.client` property.
-
-```php
-<?php
-
-namespace App\File\Action\Handler;
-
-use OneToMany\StorageBundle\Contract\Client\ClientInterface;
-use OneToMany\StorageBundle\Request\UploadRequest;
-
-final readonly class UploadFileHandler
-{
-    public function __construct(private ClientInterface $client)
-    {
-    }
-
-    public function __invoke(string $path, string $format, string $key): void
-    {
-        // @see OneToMany\StorageBundle\Response\UploadResponse
-        $response = $this->client->act(new UploadRequest($path, $format, $key));
-    }
-}
-```
-
-However, I **do not** recommend using an instance of the `OneToMany\StorageBundle\Contract\Client\ClientInterface` interface directly. Instead, you should use an action class. There are three action interfaces:
-
-- `OneToMany\StorageBundle\Contract\Action\DeleteActionInterface`
-- `OneToMany\StorageBundle\Contract\Action\DownloadActionInterface`
-- `OneToMany\StorageBundle\Contract\Action\UploadActionInterface`
-
-Each of these expose a single public function, `act()`, which calls the underlying `OneToMany\StorageBundle\Contract\Client\ClientInterface` method to perform the action requested.
-
-The code above would be rewritten as follows:
+Inject the `OneToMany\StorageBundle\Contract\StorageClientInterface` interface into any service. The Symfony container will create a storage client that uses the vendor defined by the `onetomany_storage.vendor` option.
 
 ```php
 <?php
 
 namespace App\File\Action\Handler;
 
-use OneToMany\StorageBundle\Contract\Action\UploadActionInterface;
-use OneToMany\StorageBundle\Request\UploadRequest;
+use OneToMany\StorageBundle\Contract\StorageClientInterface;
 
 final readonly class UploadFileHandler
 {
-    public function __construct(private UploadActionInterface $uploadAction)
+    public function __construct(private StorageClientInterface $storageClient)
     {
     }
 
-    public function __invoke(string $path, string $format, string $key): void
+    public function __invoke(string $localPath, string $remoteKey, string $mimeType): string
     {
-        // @see OneToMany\StorageBundle\Response\UploadResponse
-        $response = $this->uploadAction->act(new UploadRequest($path, $format, $key));
+        return $this->storageClient->files->uploadPublic($localPath, $remoteKey, $mimeType)->getUrl();
     }
 }
 ```
 
-### Action philosophy
+The storage client has two properties:
 
-The difference is subtle, but I prefer using the action classes for a few reasons:
+- `$vendor` The name of the vendor being used
+- `$files` The client used to upload, download, and delete files
 
-1. The interface name indicates the action being performed. By injecting an object of type `OneToMany\StorageBundle\Contract\Action\UploadActionInterface`, it's clear that you intend for this service to upload a file.
-2. Any non-client-specific pre or post-processing can be handled in the `act()` method rather than reimplementing it in each storage client class.
-3. They can be mocked in tests easier. Because a concrete object is being injected, only the `act()` method needs to be mocked. Mocking (or creating an anonymous class of) the `OneToMany\StorageBundle\Contract\Client\ClientInterface` is more difficult and often overkill for a test that's only testing one action.
+### Uploading files
+
+```php
+$response = $this->storageClient->files->upload($localPath, $remoteKey, $mimeType, $isPublic);
+
+// https://files.app-cdn.com/users/10/files/avatar.png
+$response->getUrl();
+```
+
+The `$mimeType` argument is optional. If it's empty, the Amazon client will guess it from the extension of the local file.
+
+Files are public unless `$isPublic` is `false`. Use the `uploadPublic()` and `uploadPrivate()` methods to be explicit:
+
+```php
+$this->storageClient->files->uploadPublic($localPath, $remoteKey, $mimeType);
+$this->storageClient->files->uploadPrivate($localPath, $remoteKey, $mimeType);
+```
+
+### Downloading files
+
+```php
+$response = $this->storageClient->files->download($remoteKey, $localDirectory);
+
+// /path/to/directory/__onetomany__storage_1a2b3c4d.png
+$response->getPath();
+```
+
+The file is given a unique name with the same extension as the remote key. The system temporary directory is used if `$localDirectory` is empty, does not exist, or is not writable. You are responsible for deleting the file when you're finished with it.
+
+The mock client does not support downloading files and will throw an exception.
+
+### Deleting files
+
+```php
+$response = $this->storageClient->files->delete($remoteKey);
+
+// users/10/files/avatar.png
+$response->getKey();
+```
+
+### Handling errors
+
+Every exception thrown by the storage client implements the `OneToMany\StorageBundle\Contract\Exception\ExceptionInterface` interface:
+
+- `OneToMany\StorageBundle\Exception\InvalidArgumentException` The local file is not readable, the remote key is empty, or the vendor does not exist
+- `OneToMany\StorageBundle\Exception\RuntimeException` The storage service failed to upload, download, or delete the file
+
+## Adding a vendor
+
+Create a class that implements the `OneToMany\StorageBundle\Contract\Client\FileClientInterface` interface and use the `#[AsTaggedItem]` attribute to name the vendor. You can extend the `OneToMany\StorageBundle\Bridge\AbstractFileClient` class to avoid writing the `uploadPublic()` and `uploadPrivate()` methods.
+
+```php
+<?php
+
+namespace App\Storage;
+
+use OneToMany\StorageBundle\Contract\Client\FileClientInterface;
+use Symfony\Component\DependencyInjection\Attribute\AsTaggedItem;
+
+#[AsTaggedItem('dropbox')]
+final readonly class DropboxFileClient implements FileClientInterface
+{
+    // ...
+}
+```
+
+Next, set the `onetomany_storage.vendor` option to the name of the vendor:
+
+```yaml
+onetomany_storage:
+    vendor: 'dropbox'
+```
+
+If your service isn't autoconfigured, tag it with `onetomany.storage.file_client` and set the `vendor` attribute to the name of the vendor.
+
+## Upgrading from 3.x
+
+Version 4.0 is not backward compatible with 3.x. See the [changelog](CHANGELOG.md) for the complete list of changes.
 
 ## Credits
 
