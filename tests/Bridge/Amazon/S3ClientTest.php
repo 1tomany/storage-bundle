@@ -25,8 +25,7 @@ final class S3ClientTest extends TestCase
     public function testEndpointMustBeUrl(
         string $endpoint,
         string $exceptionMessage,
-    ): void
-    {
+    ): void {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIsOrContains($exceptionMessage);
 
@@ -121,8 +120,7 @@ final class S3ClientTest extends TestCase
             ) use (
                 &$sizes,
                 &$responses,
-            ): MockResponse
-            {
+            ): MockResponse {
                 self::assertIsResource($options['body']);
                 $sizes[] = strlen((string) stream_get_contents($options['body']));
 
