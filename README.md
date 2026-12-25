@@ -84,18 +84,18 @@ The default number of seconds a [signed URL](#signing-urls) is valid, from 1 to 
 
 The options in the `amazon_client` section have the same names and format as the ones in the `aws` section used by the `aws/aws-sdk-php-symfony` package:
 
-| Option                    | Default     | Description                                                              |
-| ------------------------- | ----------- | ------------------------------------------------------------------------ |
-| `version`                 | `latest`    | Only exists for compatibility and has no effect                          |
-| `region`                  | `us-east-1` | The region of the bucket                                                 |
-| `endpoint`                |             | The URL of an S3 compatible provider                                     |
-| `use_path_style_endpoint` | `false`     | Add the bucket to the path of the URL instead of the host                |
-| `credentials.key`         |             | The access key ID                                                        |
-| `credentials.secret`      |             | The secret access key                                                    |
-| `credentials.token`       |             | The session token, only required with temporary credentials              |
+| Option                    | Default     | Description                                                               |
+| ------------------------- | ----------- | ------------------------------------------------------------------------- |
+| `version`                 | `latest`    | Only exists for compatibility and has no effect                           |
+| `region`                  | `us-east-1` | The region of the bucket                                                  |
+| `endpoint`                |             | The URL of an S3 compatible provider                                      |
+| `use_path_style_endpoint` | `false`     | Add the bucket to the path of the URL instead of the host                 |
+| `credentials.key`         |             | The access key ID                                                         |
+| `credentials.secret`      |             | The secret access key                                                     |
+| `credentials.token`       |             | The session token, only required with temporary credentials               |
 | `retries`                 | `3`         | How many times to retry a request that fails because of a temporary error |
-| `http.connect_timeout`    |             | The number of seconds to wait to connect                                 |
-| `http.timeout`            |             | The number of seconds a request can take, including sending the file     |
+| `http.connect_timeout`    |             | The number of seconds to wait to connect                                  |
+| `http.timeout`            |             | The number of seconds a request can take, including sending the file      |
 
 The credentials must be configured explicitly. Unlike the AWS SDK, they are not found automatically from a shared credentials file, or an IAM role attached to an EC2 instance, ECS task, or EKS pod.
 
@@ -150,12 +150,16 @@ use OneToMany\StorageBundle\Contract\StorageClientInterface;
 
 final readonly class UploadFileHandler
 {
-    public function __construct(private StorageClientInterface $storageClient)
-    {
+    public function __construct(
+        private StorageClientInterface $storageClient,
+    ) {
     }
 
-    public function __invoke(string $localPath, string $remoteKey, string $mimeType): string
-    {
+    public function __invoke(
+        string $localPath,
+        string $remoteKey,
+        string $mimeType,
+    ): string {
         return $this->storageClient->files->uploadPublic($localPath, $remoteKey, $mimeType)->getUrl();
     }
 }
